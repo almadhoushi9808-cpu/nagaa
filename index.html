@@ -368,6 +368,77 @@ async function doInstall(){if(!deferredInstall)return;deferredInstall.prompt();t
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;updInstall();});
 addEventListener('appinstalled',()=>{deferredInstall=null;updInstall();toast('تم تثبيت التطبيق');});
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+// ===== الإعدادات: الصقي هنا رابط تطبيق العدّاد (Counter.gs) بعد نشره، وينتهي بـ /exec =====
+const SERVER_URL='https://script.google.com/macros/s/AKfycbwe-JhI04_net3qdcUsrd9E01W5nuZBgPg8oHOgznmKJzxHkK-zv8ZcpKOp1f3X9shV/exec';
+
+// ===== إحصائية المستخدمات (معرّف عشوائي لكل جهاز، بلا أي بيانات شخصية) =====
+function deviceId(){let id=null;try{id=localStorage.getItem('naqaa:device');}catch(e){}
+  if(!id){id=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,12));try{localStorage.setItem('naqaa:device',id);}catch(e){}}
+  return id;}
+function cachedStats(){try{return JSON.parse(localStorage.getItem('naqaa:stats')||'null');}catch(e){return null;}}
+function pingStats(){if(!SERVER_URL)return Promise.resolve(null);
+  return fetch(SERVER_URL+'?action=ping&id='+encodeURIComponent(deviceId())).then(r=>r.json()).then(d=>{
+    if(d&&typeof d.total==='number'){d.at=new Date().toISOString();try{localStorage.setItem('naqaa:stats',JSON.stringify(d));}catch(e){}updStats();}return d;}).catch(()=>null);}
+function statsHtml(){if(!SERVER_URL)return '<p class="sub" style="margin:0">لم يُفعَّل العدّاد بعد.</p>';
+  const d=cachedStats();if(!d)return '<p class="sub" style="margin:0">جارٍ تحميل الإحصائية… (تحتاج اتصالًا بالإنترنت)</p>';
+  return `<div class="row" style="justify-content:space-around;text-align:center">
+    <div><div style="font:700 34px var(--serif);color:var(--haid)">${ad(d.total)}</div><div class="sub">مستخدمة للمنصة</div></div>
+    <div><div style="font:700 34px var(--serif);color:var(--nifas)">${ad(d.active30)}</div><div class="sub">نشطة خلال ٣٠ يومًا</div></div></div>
+    <p class="sub" style="margin:8px 0 0;text-align:center">آخر تحديث: ${fdt(new Date(d.at))}</p>`;}
+function updStats(){const el=$('stats');if(el)el.innerHTML=statsHtml();}
+
+// ===== الملاحظات: تُرسل إلى بريد صاحب المنصة عبر تطبيق العدّاد =====
+function feedbackHtml(){return `<div class="card"><h3>الملاحظات والاقتراحات</h3>
+  <p class="sub" style="margin:0 0 4px">أخبرينا بملاحظتكِ أو اقتراحكِ أو أي خطأ في الحساب، وستصل إلى فريق المنصة مباشرة.</p>
+  <label for="fbt">النوع</label><select id="fbt"><option>ملاحظة</option><option>اقتراح</option><option>خطأ في الحساب أو الأحكام</option><option>مشكلة في التطبيق</option><option>أخرى</option></select>
+  <label for="fbm">الرسالة</label><textarea id="fbm" rows="4" maxlength="2000" placeholder="اكتبي ملاحظتكِ هنا"></textarea>
+  <label for="fbc">بريدكِ للرد (اختياري)</label><input type="text" id="fbc" dir="ltr" inputmode="email" style="text-align:start" value="${esc(S.user.email||'')}">
+  <div class="err" id="fberr"></div><button class="btn" id="fbb" style="margin-top:12px" onclick="sendFeedback()">إرسال الملاحظة</button></div>`;}
+function sendFeedback(){const t=$('fbt').value,m=$('fbm').value.trim(),c=$('fbc').value.trim(),er=$('fberr'),b=$('fbb');er.textContent='';
+  if(!SERVER_URL){er.textContent='خدمة الملاحظات غير مفعّلة بعد.';return;}
+  if(m.length<3){er.textContent='اكتبي ملاحظتكِ أولًا.';return;}
+  if(c&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)){er.textContent='البريد غير صحيح، أو اتركيه فارغًا.';return;}
+  b.disabled=true;b.textContent='جارٍ الإرسال…';
+  fetch(SERVER_URL,{method:'POST',body:JSON.stringify({action:'feedback',type:t,message:m,contact:c,id:deviceId(),ua:navigator.userAgent.slice(0,200)})})
+   .then(r=>r.json()).then(d=>{if(!d||!d.ok)throw new Error(d&&d.error||'');$('fbm').value='';toast('شكرًا لكِ، وصلت ملاحظتكِ');})
+   .catch(e=>{er.textContent=e.message||'تعذّر الإرسال. تأكدي من الاتصال بالإنترنت وحاولي مرة أخرى.';})
+   .finally(()=>{b.disabled=false;b.textContent='إرسال الملاحظة';});}
+
+// ===== الدخول ببصمة الوجه أو الإصبع (على هذا الجهاز) =====
+S.bioOK=false;
+const b64e=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const b64d=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));};
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+function bioList(){try{return JSON.parse(localStorage.getItem('naqaa:bio')||'[]');}catch(e){return [];}}
+function bioSave(L){try{localStorage.setItem('naqaa:bio',JSON.stringify(L));}catch(e){}}
+const bioFor=e=>bioList().find(x=>x.email===e);
+if(window.PublicKeyCredential&&PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)
+  PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(ok=>{S.bioOK=!!ok;if(ok&&(!S.loggedIn||S.tab==='ref'||S.tab==='home'))updBio();}).catch(()=>{});
+function bioLoginHtml(){if(!S.bioOK)return '';const L=bioList();if(!L.length)return '';
+  return `<div class="card" style="text-align:center"><h3>الدخول السريع</h3>${L.map((x,i)=>`<button class="btn" style="margin-top:8px" onclick="bioLogin(${i})">الدخول ببصمة الوجه — ${esc(x.name)}</button>`).join('')}
+   <p class="sub" style="margin:8px 0 0">أو سجّلي الدخول بالطريقة المعتادة في الأسفل.</p></div>`;}
+function bioAccHtml(){if(!S.bioOK||S.guest||!S.user.email)return '';
+  return bioFor(S.user.email)?'<div class="row" style="margin-top:10px"><span class="chip c-ok">الدخول ببصمة الوجه مفعّل</span><button class="btn sec sm" onclick="bioDisable()">إيقافه</button></div>'
+   :'<button class="btn sec" style="margin-top:12px" onclick="bioEnable()">تفعيل الدخول ببصمة الوجه</button>';}
+function updBio(){const a=$('bio');if(a)a.innerHTML=S.loggedIn?'':bioLoginHtml();const b=$('bioacc');if(b)b.innerHTML=bioAccHtml();const h=$('biohint');if(h)h.innerHTML=bioHintHtml();}
+function bioHintHtml(){if(!S.bioOK||S.guest||!S.user.email||bioFor(S.user.email))return '';try{if(localStorage.getItem('naqaa:bioHint:'+S.user.email))return '';}catch(e){}
+  return `<div class="card" style="grid-column:1/-1"><h3>ادخلي أسرع في المرة القادمة</h3><p class="sub" style="margin:0">فعّلي الدخول ببصمة الوجه بدل كتابة بياناتكِ كل مرة.</p>
+   <div class="row" style="margin-top:10px"><button class="btn sm" onclick="bioEnable()">تفعيل</button><button class="btn sec sm" onclick="bioLater()">لاحقًا</button></div></div>`;}
+function bioLater(){try{localStorage.setItem('naqaa:bioHint:'+S.user.email,'1');}catch(e){}updBio();}
+async function bioEnable(){const e=S.user.email,P=S.profiles.find(p=>p.name===S.name)||prof();
+  try{const c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'نقاء',id:location.hostname},
+      user:{id:rnd(16),name:e,displayName:P.name},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+      authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},timeout:60000,attestation:'none'}});
+    const L=bioList().filter(x=>x.email!==e);L.push({email:e,name:P.name,cred:b64e(c.rawId)});bioSave(L);
+    toast('تم تفعيل الدخول ببصمة الوجه');updBio();}
+  catch(err){toast('لم يُفعَّل الدخول بالبصمة');}}
+function bioDisable(){bioSave(bioList().filter(x=>x.email!==S.user.email));toast('أُوقف الدخول بالبصمة');updBio();}
+async function bioLogin(i){const x=bioList()[i];if(!x)return;
+  try{await navigator.credentials.get({publicKey:{challenge:rnd(32),rpId:location.hostname,
+      allowCredentials:[{type:'public-key',id:b64d(x.cred),transports:['internal','hybrid']}],userVerification:'required',timeout:60000}});
+    loginEmail(x.name,null,x.email);}
+  catch(err){toast('لم يتم التحقق من البصمة');}}
 function setProfile(v){S.cur=v;S.edit=null;render();}
 function go(t){S.tab=t;if(t!=='start'){S.edit=null;S.f=null;}render();window.scrollTo(0,0);}
 
@@ -386,6 +457,7 @@ function render(){
 function viewLogin(){
   $('view').innerHTML=`<div class="welcome"><h2>أهلًا وسهلًا بكِ في «نقاء»</h2>
     <p>رفيقتكِ في معرفة أحكام الحيض والنفاس، تحسب لكِ أيام دورتكِ وتبيّن لكِ ما يلزمكِ.</p></div>
+  <div id="bio">${bioLoginHtml()}</div>
   <div class="card"><h3>تسجيل الدخول</h3>
     <label for="rn">الاسم</label><input type="text" id="rn" placeholder="اسمكِ" autocomplete="name" maxlength="60">
     <label for="rb">تاريخ الميلاد</label><input type="date" id="rb">
@@ -402,10 +474,12 @@ function doLogin(){const n=$('rn').value.trim(),b=$('rb').value,e=$('re').value.
   if(new Date(b)>new Date()){er.textContent='تاريخ الميلاد غير صحيح.';return;}
   if(e&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)){er.textContent='اكتبي بريدًا إلكترونيًا صحيحًا، أو اتركيه فارغًا.';return;}
   if(!e){S.G={profiles:[{name:n,birth:b,pregnant:false,habitDays:'',regular:''}],records:[]};enter(copyG(),n,true,'');return;}
+  loginEmail(n,b,e);}
+function loginEmail(n,b,e){
   let G=null;try{G=JSON.parse(localStorage.getItem(KEY+e)||'null');}catch(x){G=null;}
   if(!G||!Array.isArray(G.profiles)||!Array.isArray(G.records))G={profiles:[],records:[]};
   G.profiles=G.profiles.filter(p=>!(p.name==='أنا'&&!G.records.some(r=>r.profile==='أنا')));
-  const ex=G.profiles.find(p=>p.name===n);if(ex)ex.birth=b;else G.profiles.unshift({name:n,birth:b,pregnant:false,habitDays:'',regular:''});
+  const ex=G.profiles.find(p=>p.name===n);if(ex){if(b)ex.birth=b;}else G.profiles.unshift({name:n,birth:b||'',pregnant:false,habitDays:'',regular:''});
   S.G={profiles:G.profiles,records:G.records};S.guest=false;S.user={email:e,url:''};persist();
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   enter(copyG(),n,false,e);}
@@ -426,11 +500,11 @@ function viewHome(){
   const P=prof(),now=new Date(),A=analyze(myRecs(),P,now),rows=A.rows;
   const logoutBtn=`<button class="btn sec" style="margin-top:4px" onclick="askLogout()">تسجيل الخروج</button>`;
   const greet=`<p class="greet" style="grid-column:1/-1">أهلًا بكِ يا <b>${esc(P.name)}</b></p>`+(S.guest?'<div class="alert" style="grid-column:1/-1;margin-bottom:12px">جلسة مؤقتة: لن تُحفظ بياناتكِ بعد تسجيل الخروج. لحفظها سجّلي الدخول ببريدكِ الإلكتروني.</div>':'');
-  let h=greet;
+  let h=greet+'<div id="biohint" style="grid-column:1/-1">'+bioHintHtml()+'</div>';
   if(!rows.length){$('view').innerHTML=greet+`<div class="hero"><h2>ابدئي بتسجيل أول دورة</h2><p>مرحبًا بكِ في مساحتك الخاصة المرتبطة بحسابك. يحسب التطبيق الحيض والنفاس والعادة والانتظار حسب ما في الكتاب.</p></div><button class="btn" onclick="go('start')">تسجيل بداية الدورة</button>`+logoutBtn;return;}
   const act=rows.filter(r=>r.ongoing).pop();
   if(act){const g=guidance(act);h+=`<div class="hero ${g.cls}"><h2>${esc(g.h)}</h2>${g.p.map(x=>`<p>${esc(x)}</p>`).join('')}</div>${P.regular!=='yes'&&act.type==='حيض'&&act.verdict==='haid'?`<div class="alert" style="margin-bottom:12px">${regAlert(P.regular)}</div>`:''}
-    <button class="btn sec" style="margin-bottom:12px" onclick="editRec('${act.rec.id}')">انقطع الدم — تسجيل وقت النهاية</button>`;}
+    <button class="btn" style="margin-bottom:12px" onclick="stopBlood('${act.rec.id}')">انقطع الدم الآن</button>`;}
   else{const last=rows.filter(r=>r.verdict!=='istihada'&&r.hEnd).pop();
     if(last&&last.hEnd<=now){const el=now-last.hEnd,min=last.type==='حيض'?10*D:0;
       h+=`<div class="hero ok"><h2>طاهر منذ ${dur(el)}</h2><p>انتهى ${last.type} في ${fdt(last.hEnd)}.</p>${last.rec.auto?'<p class="sub">حُسب هذا الانتهاء تلقائيًا من عادتك المنتظمة.</p>':''}`;
@@ -458,6 +532,11 @@ function viewHome(){
   if(P.pregnant)h+=`<div class="card"><span class="chip c-ist">حامل</span> الدم زمن الحمل استحاضة.</div>`;
   $('view').innerHTML=h+logoutBtn;}
 
+function stopBlood(id){const r=S.records.find(x=>x.id===id);if(!r)return;const now=new Date();
+  if(now<parse(r.start)){toast('وقت البداية في المستقبل، عدّلي السجل.');return;}
+  const rec=Object.assign({},r,{end:toStore(toInput(now)),auto:false});
+  const o=analyze(myRecs().map(x=>x.id===id?rec:x),prof(),now).rows.find(x=>x.rec.id===id);rec.ruling=o?o.summary:'';
+  call('saveRecord',rec,d=>{S.records=d.records;S.profiles=d.profiles;toast('سُجّل انقطاع الدم: '+fdt(now));render();window.scrollTo(0,0);});}
 function continueBlood(id){const r=S.records.find(x=>x.id===id);if(!r)return;
   call('saveRecord',Object.assign({},r,{end:'',auto:false,ruling:''}),d=>{S.records=d.records;toast('تم: الدم مستمر');go('home');});}
 function patchProf(patch){call('saveProfile',Object.assign({},prof(),patch),d=>{S.profiles=d.profiles;toast('تم الحفظ');render();});}
@@ -606,7 +685,9 @@ function viewRef(){const P=prof();
   const acc=`<div class="card"><h3>حسابي والنسخ الاحتياطي</h3>${S.guest?'<div class="alert">جلسة مؤقتة بدون بريد: ستُحذف جميع البيانات عند تسجيل الخروج. يمكنكِ تصديرها قبل الخروج.</div>'
    :`<p style="margin:0">مسجّلة الدخول بـ <bdi dir="ltr">${esc(S.user.email)}</bdi></p><p class="sub" style="margin:6px 0 0">تُحفظ بياناتكِ على هذا الهاتف فقط، ولا تُرسل إلى أي خادم. صدّري نسخة احتياطية من حين لآخر، حتى لا تضيع إن حذفتِ التطبيق أو غيّرتِ هاتفكِ.</p>`}
    <div class="row" style="margin-top:12px"><button class="btn sec sm" onclick="exportData()">تصدير نسخة احتياطية</button><button class="btn sec sm" onclick="$('imp').click()">استيراد نسخة</button></div>
-   <input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importData(this)"><div id="inst">${installBtn()}</div></div>`;
+   <input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importData(this)"><div id="bioacc">${bioAccHtml()}</div><div id="inst">${installBtn()}</div></div>`
+   +`<div class="card"><h3>إحصائية المنصة</h3><div id="stats">${statsHtml()}</div></div>`+feedbackHtml();
+  if(SERVER_URL)pingStats();
   $('view').innerHTML=acc+`<div class="card"><h3>الملفات</h3>
    <label for="pn">إضافة ملف جديد (لقريبة أو ابنة)</label>
    <input type="text" id="pn" placeholder="الاسم" maxlength="60" autocomplete="off">
@@ -634,6 +715,7 @@ function addProf(){const n=$('pn').value.trim(),b=$('pbd').value,er=$('perr');er
 function askLogout(){askConfirm(S.guest?'لم تسجّلي بريدًا إلكترونيًا، لذلك ستُحذف جميع بيانات هذه الجلسة نهائيًا عند الخروج. هل تريدين المتابعة؟'
   :'بياناتكِ محفوظة على هذا الهاتف ببريدكِ، وتجدينها حين تدخلين به مرة أخرى.',doLogout,'تسجيل الخروج');}
 render();
+pingStats();
 </script>
 </body>
 </html>
